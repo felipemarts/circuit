@@ -8,6 +8,8 @@ jobs:
   deploy-server:
     name: 🚀 Deploy Server
     runs-on: ubuntu-latest
+    # DEPLOY_HOST, DEPLOY_SSH_KEY and DEPLOY_KNOWN_HOSTS live in this environment, which only `main` can use.
+    environment: production
     steps:
     - name: 🚚 Get latest code
       uses: actions/checkout@v4
@@ -31,13 +33,23 @@ jobs:
       run: |
         cp ./htaccess.txt ./dist-site/.htaccess
 
-    - name: 📂 Sync files
-      uses: SamKirkland/FTP-Deploy-Action@4.3.3
-      with:
-        local-dir: ./dist-site/
-        server-dir: /home/felipemarts_circuitsvibe/
-        protocol: ftps
-        server: ${{secrets.HOST}}
-        port: ${{secrets.PORT}}
-        username: ${{secrets.USER}}
-        password: ${{secrets.PASS}}
+    - name: 📦 Package site
+      run: |
+        tar -czf "$RUNNER_TEMP/site.tgz" -C ./dist-site .
+        tar -tzf "$RUNNER_TEMP/site.tgz" | grep -vc '/$' | xargs echo "files:"
+
+    # The key can only hand this tarball to the server, which validates it and swaps the whole site in
+    # at once (the PHP data lives in private/, outside the site folder). No shell, no other site.
+    - name: 🚀 Deploy (SSH)
+      env:
+        DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      run: |
+        install -d -m 700 ~/.ssh
+        printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+        chmod 600 ~/.ssh/deploy_key
+        printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        ssh -T -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+          "deploycircuitsvibe@$DEPLOY_HOST" < "$RUNNER_TEMP/site.tgz"
+        rm -f ~/.ssh/deploy_key
